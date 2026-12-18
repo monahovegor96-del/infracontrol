@@ -10,7 +10,7 @@ def photo_bytes(upload: UploadFile):
         raise HTTPException(413, "Фото должно быть не больше 10 МБ")
     try:
         with Image.open(BytesIO(data), formats=["JPEG", "PNG", "WEBP"]) as image:
-            if image.width * image.height > 32_000_000 or image.is_animated:
+            if image.width * image.height > 32_000_000 or getattr(image, "is_animated", False):
                 raise ValueError()
             image.thumbnail((2000, 2000))
             clean = ImageOps.exif_transpose(image).convert("RGB")

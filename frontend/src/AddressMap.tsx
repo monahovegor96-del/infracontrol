@@ -67,8 +67,8 @@ export function AddressMap({region, initial, readOnly = false}: {region:string; 
       observer.observe(element.current);
       destroy = () => { observer.disconnect(); map.remove(); };
       map.attributionControl.setPrefix(false);
-      const layer = L.tileLayer("http://127.0.0.1:8000/api/appeals/tiles/{z}/{x}/{y}.png", {
-        maxZoom:19, updateWhenIdle:true,
+      const layer = L.tileLayer("http://127.0.0.1:8000/api/appeals/tiles/{z}/{x}/{y}.png?style=carto", {
+        maxZoom:19, maxNativeZoom:18, updateWhenIdle:true,
         attribution:'<a href="https://www.geoapify.com/">Powered by Geoapify</a> · <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>'
       }).addTo(map);
       let loaded = false;

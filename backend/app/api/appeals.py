@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from fastapi import Form, UploadFile, Response
 from app.photos import photo_bytes
 from app.models import Photo
@@ -137,13 +138,48 @@ def history(user: User = Depends(current_user), db: Session = Depends(get_db)):
     return serialize(rows)
 
 
+@router.get("/unread")
+def unread(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return db.query(Appeal).filter_by(author_id=user.id, unread_reply=True).count()
+
+
+@router.post("/{number}/read/{version}")
+def read_reply(number: int, version: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    count = db.query(Appeal).filter_by(id=number, author_id=user.id, reply_photo_id=version).update(
+        {Appeal.unread_reply: False})
+    db.commit()
+    return {"read": bool(count)}
+
+
+@router.delete("/{number}")
+def delete_appeal(number: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if user.role != UserRole.citizen:
+        raise HTTPException(403, "Удалять обращения может только автор")
+    row = db.query(Appeal).filter_by(id=number, author_id=user.id).with_for_update().first()
+    if not row:
+        raise HTTPException(404, "Обращение не найдено")
+    photos = [key for key in (row.photo_id, row.reply_photo_id) if key is not None]
+    db.delete(row)
+    db.flush()
+    if photos:
+        db.query(Photo).filter(Photo.id.in_(photos)).delete(synchronize_session=False)
+    db.commit()
+    return {"id": number}
+
+
 def awaiting_category(row):
     return row.from_other and row.category in ("Ещё", "Еще", "Другое")
 
 
+def created_iso(row):
+    # The existing timestamp column stores naive UTC values.
+    return row.created_at.replace(tzinfo=timezone.utc).isoformat() if row.created_at else None
+
+
 def serialize(rows):
-    return [{"awaiting_category": awaiting_category(row), **{key: getattr(row, key) for key in
-             ("id", "photo_id", "reply_photo_id", "title", "category", "region", "address", "latitude", "longitude", "description", "status", "reply", "department_reply", "from_other")}}
+    return [{"created_at": created_iso(row), "awaiting_category": awaiting_category(row),
+             "department_replied_at": row.department_replied_at.isoformat() if row.department_replied_at else None, **{key: getattr(row, key) for key in
+             ("id", "photo_id", "reply_photo_id", "title", "category", "region", "address", "latitude", "longitude", "description", "status", "reply", "department_reply", "unread_reply", "from_other")}}
             for row in rows]
 
 
@@ -221,6 +257,8 @@ def respond(number: int, status: AppealStatus = Form(), department_reply: str = 
         previous = row.reply_photo_id
         row.reply_photo_id = image.id
         row.department_reply = reply
+        row.department_replied_at = datetime.now(timezone.utc)
+        row.unread_reply = True
         if previous:
             db.flush()
             db.query(Photo).filter_by(id=previous).delete()
@@ -241,3 +279,45 @@ def download(number: int, photo_id: int, user: User = Depends(current_user), db:
         raise HTTPException(404, "Фото не найдено")
     return Response(db.get(Photo, photo_id).content, media_type="image/jpeg",
                     headers={"Cache-Control": "private, no-store"})
+
+
+def reported(db):
+    from sqlalchemy import func
+    return db.query(Appeal).filter(
+        Appeal.status == AppealStatus.completed,
+        func.length(func.trim(Appeal.department_reply)) > 0,
+    )
+
+
+@router.get("/completed")
+def completed(db: Session = Depends(get_db)):
+    import re
+    from sqlalchemy.orm import joinedload
+    rows = reported(db).options(joinedload(Appeal.author)).order_by(Appeal.id.desc())
+    result = []
+    for row in rows:
+        record = {key: getattr(row, key) for key in (
+            "id", "category", "region", "latitude", "longitude", "status", "department_replied_at"
+        )}
+        record["created_at"] = created_iso(row)
+        for field in ("title", "description", "address", "reply", "department_reply"):
+            value = getattr(row, field)
+            if value:
+                for private in (row.author.full_name, row.author.email):
+                    if private.strip():
+                        value = re.sub(re.escape(private.strip()), "[скрыто]", value, flags=re.I)
+            record[field] = value
+        record["before"] = row.photo_id is not None
+        record["after"] = row.reply_photo_id is not None
+        result.append(record)
+    return result
+
+
+@router.get("/completed/{number}/image/{kind}")
+def completed_photo(number: int, kind: str, db: Session = Depends(get_db)):
+    row = reported(db).filter(Appeal.id == number).first()
+    photo_id = row and {"before": row.photo_id, "after": row.reply_photo_id}.get(kind)
+    if not photo_id:
+        raise HTTPException(404, "Фото не найдено")
+    return Response(db.get(Photo, photo_id).content, media_type="image/jpeg",
+                    headers={"Cache-Control": "no-store"})

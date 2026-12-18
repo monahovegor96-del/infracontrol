@@ -25,7 +25,7 @@ def fetch(path, **params):
 def tile(z, x, y):
     if not 0 <= z <= 19 or not (0 <= x < 2**z and 0 <= y < 2**z):
         raise HTTPException(404)
-    return fetch(f"v1/tile/osm-bright/{z}/{x}/{y}.png", lang="ru")
+    return fetch(f"v1/tile/osm-carto/{z}/{x}/{y}.png", lang="ru")
 
 
 def map_tile(z: int, x: int, y: int):

@@ -1,3 +1,4 @@
+import { CreatedDate, ReplyDate } from "./ReplyDate";
 import { AddressMap } from "./AddressMap";
 import { request } from "./request";
 import { useEffect, useRef, useState } from "react";
@@ -26,20 +27,34 @@ const hints: Record<string,string> = {
 };
 const statuses = { new: "Новое", in_progress: "В работе", completed: "Завершено", rejected: "Отклонено" };
 type Options = {regions: string[], categories: Record<string,string>};
-type Entry = {id:number, photo_id:number|null, reply_photo_id:number|null, latitude:number|null, longitude:number|null, reply:string|null, department_reply:string|null, awaiting_category:boolean, title:string, description:string, region:string|null,
+type Entry = {id:number, created_at:string|null, unread_reply:boolean, photo_id:number|null, reply_photo_id:number|null, latitude:number|null, longitude:number|null, reply:string|null, department_reply:string|null, department_replied_at:string|null, awaiting_category:boolean, title:string, description:string, region:string|null,
   category:string, address:string|null, status:keyof typeof statuses};
 
 export default function Appeals({history, back, showHistory}: {
   history:boolean, back:()=>void, showHistory:()=>void
 }) {
   const [options, setOptions] = useState<Options>();
+  const deleted = useRef(new Set<number>());
+  const [deleteNote, setDeleteNote] = useState("");
   const [items, setItems] = useState<Entry[]>();
+  const [error, setError] = useState("");
+  const [selected, setSelected] = useState<number>();
+  const item = items?.find(entry => entry.id === selected);
+  const version = item?.reply_photo_id;
+  useEffect(() => {
+    if (!selected || !version || !item?.unread_reply) return;
+    request<{read:boolean}>(`/${selected}/read/${version}`, {}).then(result => {
+      if (!result.read) return;
+      setItems(list => list?.map(row => row.id === selected && row.reply_photo_id === version
+        ? {...row, unread_reply:false} : row));
+      window.dispatchEvent(new Event("appeal-read"));
+    }).catch(() => setError("Не удалось отметить ответ прочитанным."));
+  }, [selected, version, item?.unread_reply]);
   const [region, setRegion] = useState("");
   const [category, setCategory] = useState("");
   const [query, setQuery] = useState("");
   const [number, setNumber] = useState<number>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
   useEffect(() => {
     if (!history) {
@@ -50,7 +65,7 @@ export default function Appeals({history, back, showHistory}: {
     async function refresh() {
       try {
         const list = await request<Entry[]>();
-        if (!stopped) { setItems(list); setError(""); }
+        if (!stopped) { setItems(list.filter(item => !deleted.current.has(item.id))); setError(""); }
       } catch {
         if (!stopped) setError("Не удалось обновить историю обращений.");
       }
@@ -67,19 +82,26 @@ export default function Appeals({history, back, showHistory}: {
     <button className="back-button" onClick={back} disabled={busy}>← Личный кабинет</button>
     <h1>{history ? "Мои обращения" : number ? "Обращение принято" : "Новое обращение"}</h1>
     {history ? <>
+      {deleteNote && <p role="status" className="review-note">{deleteNote}</p>}
       {!items && !error && <p>Загружаем обращения…</p>}
       {items?.length === 0 && <p>У вас пока нет обращений.</p>}
-      {items?.map(item => <details className="dashboard-card" key={item.id}>
-        <summary>№ {item.id} · {item.title} <span className="role-label">{item.awaiting_category ? "На проверке у администратора" : "Направлено в ведомство · Демо"}</span> {(item.reply || item.department_reply) && <span className="role-label">Есть ответ</span>}</summary>
-        <p>{item.category} · {[item.region,item.address].filter(Boolean).join(", ")}</p>
-        <p>Статус: {statuses[item.status]}</p>
-        <div className="message">{item.description}</div>
-        <Photos row={item} />
-        {item.department_reply && <div className="review-note"><strong>Ответ ведомства · {item.category}</strong>
-          <div className="message">{item.department_reply}</div></div>}
-        {item.reply && <div className="review-note"><strong>Ответ администратора</strong>
-          <div className="message">{item.reply}</div></div>}
-      </details>)}
+      <CaseGrid rows={items ?? []} role="citizen" open={row => setSelected(row.id)} />
+      {item && <CaseDialog key={item.id} row={item} close={() => setSelected(undefined)}>
+        <button type="button" className="delete-appeal" disabled={busy} onClick={async () => {
+          if (!window.confirm(`Удалить обращение № ${item.id} «${item.title}»? Ответы и фотографии тоже будут удалены из системы. Отменить действие нельзя.`)) return;
+          setBusy(true);
+          try {
+            await request("/" + item.id, undefined, "DELETE");
+            deleted.current.add(item.id);
+            setSelected(undefined);
+            window.dispatchEvent(new Event("appeal-read"));
+            setItems(list => list?.filter(row => row.id !== item.id));
+            setDeleteNote(`Обращение № ${item.id} удалено.`);
+          } catch (err) {
+            setDeleteNote(err instanceof TypeError ? "Не удалось подтвердить удаление. Проверьте соединение и список обращений." : (err as Error).message);
+          } finally { setBusy(false); }
+        }}>Удалить обращение</button>
+      </CaseDialog>}
     </> : number ? <section className="dashboard-card">
       <h2>№ {number} · {category === "Ещё" ? "Передано администратору" : category}</h2>
       <p>{region}. Обращение сохранено в учебной системе. За пределы демоверсии данные не отправляются.</p>
@@ -155,7 +177,6 @@ export function Review({back}: {back:()=>void}) {
   const [rows, setRows] = useState<Entry[]>([]);
   const [options, setOptions] = useState<Options>();
   const [editRegion, setEditRegion] = useState("");
-  const [preview, setPreview] = useState<number>();
   const [active, setActive] = useState<number>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
@@ -165,6 +186,7 @@ export function Review({back}: {back:()=>void}) {
   const pending = (row: Entry) => row.awaiting_category;
   const special = rows.filter(pending);
   const visible = other ? special : rows;
+  const row = visible.find(entry => entry.id === active);
   const [assigning, setAssigning] = useState(false);
   const [revision, setRevision] = useState(0);
   useEffect(() => {
@@ -204,30 +226,17 @@ export function Review({back}: {back:()=>void}) {
     {error && !active && <p role="alert" className="error-message">{error}</p>}
     {busy && !options && <p>Загружаем очередь…</p>}
     {options && !visible.length && <p className="review-note">Здесь пока нет обращений.</p>}
-    {visible.map(row => <article className="dashboard-card review-row" key={row.id}>
-      <div className="selection">
-        <span>№ {row.id}</span>
-        <span className="role-label">{statuses[row.status]}</span>
-      </div>
-      <h2>{row.title}</h2>
-      <strong>{pending(row) ? "Без категории · Ещё" : row.category}</strong>
-      <div>{row.region === row.address?.split(",")[0] ? row.address : [row.region,row.address].filter(Boolean).join(", ")}</div>
-      <p className="message">{row.description}</p>
-      <Photos row={row} />
-      {row.department_reply && <div className="review-note message">Ответ ведомства · {row.department_reply}</div>}
-      {row.reply && <div className="review-note message">Ответ · {row.reply}</div>}
-      {!pending(row) ? <>
-        <div className="review-note">Только просмотр. Направлено в ведомство в демонстрационном режиме. Реальная отправка отключена.</div>
-        {row.latitude != null && row.longitude != null && (
-          <details onToggle={e => setPreview(e.currentTarget.open ? row.id : undefined)} open={preview === row.id}>
-            <summary>Место на карте</summary>
-            {preview === row.id && <AddressMap region={row.region ?? ""} initial={row} readOnly />}
-          </details>
-        )}
-      </> : active !== row.id ?
-        <button className="demo-fill" disabled={busy} onClick={() => {
-          setAssigning(false); setEditRegion(row.region ?? ""); setActive(row.id); setError(""); setNotice("");
-        }}>Открыть и ответить</button> :
+    <CaseGrid rows={visible} role="admin" open={entry => {
+      setAssigning(false);
+      setEditRegion(entry.region ?? "");
+      setActive(entry.id);
+      setError("");
+      setNotice("");
+    }} />
+    {row && <CaseDialog key={row.id} row={row} busy={busy} editMap={pending(row)}
+      close={() => {setActive(undefined); setError("");}}>
+      {!pending(row) ?
+        <div className="review-note">Только просмотр. Обращение передано в учебное ведомство. Реальная отправка отключена.</div> :
         <form onSubmit={async e => {
           e.preventDefault();
           if (busy) return;
@@ -275,7 +284,7 @@ export function Review({back}: {back:()=>void}) {
             <button type="button" disabled={busy} onClick={() => {setActive(undefined); setError("");}}>Отмена</button>
           </div>
         </form>}
-    </article>)}
+    </CaseDialog>}
   </main>;
 }
 
@@ -303,6 +312,7 @@ export function Department({back}: {back:()=>void}) {
     return () => { stopped = true; window.clearInterval(timer); };
   }, [revision]);
 
+  const row = inbox?.items.find(entry => entry.id === active);
   return <main className="appeals">
     <div className="selection">
       <button onClick={back}>← Личный кабинет</button>
@@ -313,16 +323,12 @@ export function Department({back}: {back:()=>void}) {
     {message && <p role="status" className="review-note">{message}</p>}
     {!inbox && !message && <p>Загружаем обращения…</p>}
     {inbox?.items.length === 0 && <p className="review-note">В ваше ведомство пока не поступало обращений.</p>}
-    {inbox?.items.map(row => <article className="dashboard-card review-row" key={row.id}>
-      <div className="selection">№ {row.id} <span className="role-label">{statuses[row.status]}</span></div>
-      <h2>{row.title}</h2>
-      <div>{[row.region,row.address].filter(Boolean).join(", ")}</div>
-      <p className="message">{row.description}</p>
-      {row.reply && <div className="review-note message">Ответ администратора · {row.reply}</div>}
-      <Photos row={row} />
-      {row.department_reply && <div className="review-note message">Ответ ведомства · {row.department_reply}</div>}
-      {active !== row.id ?
-        <button className="demo-fill" disabled={busy} onClick={() => {setMessage(""); setReplyChanged(false); setActive(row.id);}}>Изменить статус и ответить</button> :
+    <CaseGrid rows={inbox?.items ?? []} role="employee" open={entry => {
+      setMessage("");
+      setReplyChanged(false);
+      setActive(entry.id);
+    }} />
+    {row && <CaseDialog key={row.id} row={row} busy={busy} close={() => setActive(undefined)}>
         <form onSubmit={async e => {
           e.preventDefault();
           if (busy) return;
@@ -339,7 +345,6 @@ export function Department({back}: {back:()=>void}) {
           } catch (err) { setMessage((err as Error).message); }
           finally { setBusy(false); }
         }}>
-          {row.latitude != null && row.longitude != null && <AddressMap region={row.region ?? ""} initial={row} readOnly />}
           <label>Статус<select name="status" defaultValue={row.status}>
             {Object.entries(statuses).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
           </select></label>
@@ -352,8 +357,8 @@ export function Department({back}: {back:()=>void}) {
             <button disabled={busy} className="primary-button">Сохранить</button>
             <button type="button" disabled={busy} onClick={() => setActive(undefined)}>Отмена</button>
           </div>
-        </form>}
-    </article>)}
+        </form>
+    </CaseDialog>}
   </main>;
 }
 
@@ -399,9 +404,63 @@ function Attachment({id,photo,title}: {id:number;photo:number;title:string}) {
   </details>;
 }
 
-function Photos({row}: {row:Entry}) {
-  return <>
-    {row.photo_id && <Attachment key={row.photo_id} id={row.id} photo={row.photo_id} title="Фото гражданина"/>}
-    {row.reply_photo_id && <Attachment key={row.reply_photo_id} id={row.id} photo={row.reply_photo_id} title="Фото ведомства"/>}
-  </>;
+function CaseGrid({rows, role, open}: {
+  rows:Entry[]; role:"citizen"|"admin"|"employee"; open:(row:Entry)=>void
+}) {
+  return (
+      <div className="case-grid">
+        {rows.map(row => <button key={row.id} className="case-card" onClick={() => open(row)}>
+          <span className="selection"><span>№ {row.id}</span><span className="role-label">{statuses[row.status]}</span></span>
+          <strong>{row.title}</strong>
+          <span>{row.category} · {row.address || row.region}</span>
+          <CreatedDate value={row.created_at} />
+          {row.department_reply && <ReplyDate value={row.department_replied_at} />}
+          <span className="case-bottom">
+            {role === "admin" ? (row.awaiting_category ? "Разобрать обращение" : "Только просмотр") :
+              role === "employee" ? (row.department_reply ? "Открыть ответ" : "Рассмотреть обращение") :
+              row.unread_reply ? <span className="coming-soon">Новый ответ ведомства</span> :
+              row.department_reply ? "Ответ ведомства" : row.awaiting_category ? "У администратора" : "Подробнее"}
+            <span aria-hidden="true">→</span>
+          </span>
+        </button>)}
+      </div>
+  );
+}
+
+function CaseDialog({row,close,children,busy=false,editMap=false}: {
+  row:Entry; close:()=>void; children:React.ReactNode; busy?:boolean; editMap?:boolean
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+  return <dialog className="case-dialog" ref={ref} aria-labelledby="case-title"
+    onCancel={e => { e.preventDefault(); if (!busy) close(); }}
+    onClick={e => { if (!busy && e.target === e.currentTarget) close(); }}>
+    <article>
+      <div className="selection case-head">
+        <span>Обращение № {row.id}</span>
+        <span className="role-label">{statuses[row.status]}</span>
+        <button disabled={busy} aria-label="Закрыть" onClick={close}>×</button>
+      </div>
+      <h2 id="case-title">{row.title}</h2>
+      <CreatedDate value={row.created_at} />
+      <p>{row.category} · {row.awaiting_category ? "На проверке у администратора" : "Направлено в ведомство · Демо"}</p>
+      <p className="message">{row.description}</p>
+      {row.photo_id && <Attachment id={row.id} photo={row.photo_id} title="Фото гражданина"/>}
+      {row.reply && <div className="review-note"><strong>Ответ администратора</strong>
+        <p className="message">{row.reply}</p></div>}
+      {row.department_reply && <div className="review-note"><strong>Ответ ведомства · {row.category}</strong>
+        <ReplyDate value={row.department_replied_at} />
+        <p className="message">{row.department_reply}</p>
+        {row.reply_photo_id && <Attachment key={row.reply_photo_id} id={row.id} photo={row.reply_photo_id} title="Фото ведомства"/>}
+      </div>}
+      <p>{[row.region,row.address].filter(Boolean).join(", ")}</p>
+      {!editMap && row.latitude != null && row.longitude != null &&
+        <AddressMap region={row.region ?? ""} initial={row} readOnly />}
+      {children}
+    </article>
+  </dialog>;
 }

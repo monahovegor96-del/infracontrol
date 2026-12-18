@@ -1,5 +1,7 @@
+import Completed from "./Completed";
 import Appeals, { Review, Department } from "./Appeals";
-import { useState } from "react";
+import { request } from "./request";
+import { useEffect, useState } from "react";
 import { ArrowRight, Building2, LogOut } from "lucide-react";
 import "./App.css";
 
@@ -13,10 +15,38 @@ type User = {
 type Page = "home" | "esia" | "dashboard" | "new" | "history" | "review" | "department";
 
 function App() {
+  const [reports, setReports] = useState(location.hash === "#/completed");
+  useEffect(() => {
+    const navigate = () => {
+      setReports(location.hash === "#/completed");
+      window.scrollTo(0,0);
+    };
+    window.addEventListener("hashchange", navigate);
+    return () => window.removeEventListener("hashchange", navigate);
+  }, []);
   const [page, setPage] = useState<Page>("home");
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [user, setUser] = useState<User | null>(null);
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    if (user?.role !== "citizen") return;
+    let stopped = false;
+    async function refresh() {
+      try {
+        const count = await request<number>("/unread");
+        if (!stopped) setUnread(count);
+      } catch { /* Retry on next poll. */ }
+    }
+    void refresh();
+    const timer = window.setInterval(refresh, 15000);
+    window.addEventListener("appeal-read", refresh);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      window.removeEventListener("appeal-read", refresh);
+    };
+  }, [user]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -76,8 +106,10 @@ function App() {
   }
 
   function logout() {
+    location.hash = "";
     sessionStorage.removeItem("access_token");
     setUser(null);
+    setUnread(0);
     setPage("home");
     setFullName("");
     setEmail("");
@@ -87,11 +119,13 @@ function App() {
     <div className="app">
       <header className="header">
         <div className="header-inner">
-          <button className="brand" onClick={() => setPage(user ? "dashboard" : "home")}>
+          <button className="brand" onClick={() => {location.hash = ""; setPage(user ? "dashboard" : "home");}}>
             <span className="brand-icon"><Building2 size={23} /></span>
             ИнфраКонтроль
           </button>
-          {!user && <span className="demo-label">Учебный проект</span>}
+          <a className="reports-link" href={reports ? "#" : "#/completed"}>
+            {reports ? "← Назад" : "Карта работ"}
+          </a>
           {user && (
             <button className="logout-button" onClick={logout}>
               <LogOut size={17} /> Выйти
@@ -100,6 +134,7 @@ function App() {
         </div>
       </header>
 
+      {reports ? <Completed /> : <>
       {page === "home" && (
         <main className="hero">
           <div className="hero-content">
@@ -220,7 +255,7 @@ function App() {
             {user.role === "citizen" && (
               <div className="dashboard-card">
                 <h3>Мои обращения</h3>
-                <p>История и статусы обращений.</p>
+                <p aria-live="polite">{unread ? `Новые ответы ведомств · ${unread}` : "История и статусы обращений."}</p>
                 <button className="primary-button" onClick={() => setPage("history")}> Открыть историю <ArrowRight size={18} /></button>
               </div>
             )}
@@ -261,6 +296,7 @@ function App() {
         <Department back={() => setPage("dashboard")} />
       )}
 
+      </>}
       <footer className="footer">
         <div className="footer-inner">
           <span>© 2026 ИнфраКонтроль</span>

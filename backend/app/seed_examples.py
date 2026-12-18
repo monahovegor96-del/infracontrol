@@ -1,4 +1,5 @@
-"""Run python -m app.seed_examples once from backend. Only for demo data."""
+"""Run python -m app.seed_examples once from datetime import datetime, timezone
+from backend. Only for demo data."""
 import logging
 from pathlib import Path
 
@@ -29,6 +30,7 @@ EXAMPLES = [
     ("08", "Новосибирская область", "other", "Новосибирск, ул. Ленина, 10", "Накренился указатель",
      "После ветра металлический указатель наклонился над тротуаром. Прошу проверить крепление.", "new"),
 ]
+COORDINATES = {"04": (55.7993481, 49.1486746), "06": (53.1876415, 50.0917941)}
 REPLIES = {"04": "Повреждённые доски заменили, крепления проверили.",
            "06": "Основание выровняли, плитку уложили заново."}
 
@@ -54,13 +56,16 @@ def sync(create=False):
                 row = Appeal(author_id=user.id, region=region, category=CATEGORIES[key],
                              title=title, description=description, address=address,
                              status=AppealStatus(status), from_other=key == "other",
-                             department_reply=REPLIES.get(code))
+                             department_reply=REPLIES.get(code),
+                             department_replied_at=datetime.now(timezone.utc) if code in REPLIES else None)
                 db.add(row)
                 db.flush()
             if row is None:
                 continue
             if create:
                 print(code, row.id, region, row.category)
+            if code in COORDINATES and row.latitude is None and row.address == address:
+                row.latitude, row.longitude = COORDINATES[code]
             for suffix, field in [("", "photo_id"), ("-reply", "reply_photo_id")]:
                 if getattr(row, field) or (suffix and code not in REPLIES):
                     continue

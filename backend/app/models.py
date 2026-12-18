@@ -59,6 +59,8 @@ class Appeal(Base):
     title = Column(String(200), nullable=False)
     description = Column(Text, nullable=False)
     department_reply = Column(Text)
+    department_replied_at = Column(DateTime(timezone=True))
+    unread_reply = Column(Boolean, nullable=False, default=False)
     reply = Column(Text, nullable=True)
     from_other = Column(Boolean, default=False, nullable=False)
     original_submission = Column(JSON, nullable=True)
