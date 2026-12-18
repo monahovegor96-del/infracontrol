@@ -6,7 +6,7 @@ from sqlalchemy import (
     Column,
     Integer,
     String,
-    Text,
+    LargeBinary, Text, JSON, Boolean,
     DateTime,
     Float,
     ForeignKey,
@@ -20,6 +20,7 @@ from app.database import Base
 class UserRole(str, enum.Enum):
     citizen = "citizen"
     admin = "admin"
+    employee = "employee"
 
 
 class AppealStatus(str, enum.Enum):
@@ -36,18 +37,32 @@ class User(Base):
     full_name = Column(String(150), nullable=False)
     email = Column(String(150), unique=True, index=True, nullable=False)
     hashed_password = Column(String(255), nullable=False)
+    department = Column(String(32))
     role = Column(SqlEnum(UserRole), default=UserRole.citizen, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     appeals = relationship("Appeal", back_populates="author")
 
 
+class Photo(Base):
+    __tablename__ = "photos"
+    id = Column(Integer, primary_key=True)
+    content = Column(LargeBinary, nullable=False)
+
+
 class Appeal(Base):
+    photo_id = Column(Integer, ForeignKey("photos.id"))
+    reply_photo_id = Column(Integer, ForeignKey("photos.id"))
     __tablename__ = "appeals"
 
     id = Column(Integer, primary_key=True, index=True)
     title = Column(String(200), nullable=False)
     description = Column(Text, nullable=False)
+    department_reply = Column(Text)
+    reply = Column(Text, nullable=True)
+    from_other = Column(Boolean, default=False, nullable=False)
+    original_submission = Column(JSON, nullable=True)
+    region = Column(String(120), nullable=True)
     category = Column(String(100), nullable=False)
     address = Column(String(255), nullable=True)
 

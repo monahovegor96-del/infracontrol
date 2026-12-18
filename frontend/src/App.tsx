@@ -1,5 +1,6 @@
+import Appeals, { Review, Department } from "./Appeals";
 import { useState } from "react";
-import { ArrowRight, ShieldCheck, Building2, LockKeyhole, LogOut } from "lucide-react";
+import { ArrowRight, Building2, LogOut } from "lucide-react";
 import "./App.css";
 
 type User = {
@@ -9,7 +10,7 @@ type User = {
   role: string;
 };
 
-type Page = "home" | "esia" | "dashboard";
+type Page = "home" | "esia" | "dashboard" | "new" | "history" | "review" | "department";
 
 function App() {
   const [page, setPage] = useState<Page>("home");
@@ -19,10 +20,27 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  async function login() {
+  const [departments, setDepartments] = useState<Record<string,string>>({});
+  const [regions, setRegions] = useState<string[]>([]);
+  const [employeeRegion, setEmployeeRegion] = useState("");
+  const [department, setDepartment] = useState("house");
+
+  async function openDepartments() {
+    try {
+      const response = await fetch("http://127.0.0.1:8000/api/appeals/options");
+      if (!response.ok) throw Error();
+      const catalog = await response.json();
+      setDepartments(catalog.categories);
+      setRegions(catalog.regions);
+    } catch { setError("Не удалось загрузить список ведомств."); }
+  }
+
+  async function login(admin = false, employee = false) {
+    const name = employee ? "Сотрудник ведомства" : admin ? "Администратор" : fullName.trim();
+    const mail = employee ? `department.${department}@example.com` : admin ? "admin.review@example.com" : email.trim().toLowerCase();
     setError("");
 
-    if (fullName.trim().length < 2 || !email.includes("@")) {
+    if (name.length < 2 || !mail.includes("@")) {
       setError("Проверьте имя и электронную почту.");
       return;
     }
@@ -30,13 +48,14 @@ function App() {
     setLoading(true);
 
     try {
-      const response = await fetch("http://localhost:8000/api/auth/esia/mock", {
+      const response = await fetch("http://127.0.0.1:8000/api/auth/esia/mock", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          esia_id: `demo-${email.toLowerCase()}`,
-          full_name: fullName.trim(),
-          email: email.trim().toLowerCase(),
+          esia_id: `demo-${mail}`,
+          full_name: name,
+          email: mail,
+          region: employee ? employeeRegion : undefined,
         }),
       });
 
@@ -48,7 +67,7 @@ function App() {
 
       sessionStorage.setItem("access_token", data.access_token);
       setUser(data.user);
-      setPage("dashboard");
+      setPage(data.user.role === "employee" ? "department" : data.user.role === "admin" ? "review" : "dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ошибка соединения.");
     } finally {
@@ -68,15 +87,12 @@ function App() {
     <div className="app">
       <header className="header">
         <div className="header-inner">
-          <div className="brand" onClick={() => setPage("home")}>
-            <div className="brand-icon"><Building2 size={23} /></div>
-            <div>
-              <div className="brand-name">ИнфраКонтроль</div>
-              <div className="brand-caption">ГОРОДСКАЯ СРЕДА ПОД КОНТРОЛЕМ</div>
-            </div>
-          </div>
-
-          {page === "dashboard" && (
+          <button className="brand" onClick={() => setPage(user ? "dashboard" : "home")}>
+            <span className="brand-icon"><Building2 size={23} /></span>
+            ИнфраКонтроль
+          </button>
+          {!user && <span className="demo-label">Учебный проект</span>}
+          {user && (
             <button className="logout-button" onClick={logout}>
               <LogOut size={17} /> Выйти
             </button>
@@ -87,61 +103,17 @@ function App() {
       {page === "home" && (
         <main className="hero">
           <div className="hero-content">
-            <div className="eyebrow">
-              <span className="eyebrow-line" />
-              ЦИФРОВАЯ ГОРОДСКАЯ СРЕДА
-            </div>
-
-            <h1>
-              Сделаем город
-              <br />
-              <span>лучше вместе.</span>
-            </h1>
-
+            <div className="eyebrow">Городская среда</div>
+            <h1>Сделаем город<br /><span>лучше вместе</span></h1>
             <p className="hero-description">
-              Единая платформа для обращений граждан
-              по вопросам городской инфраструктуры.
+              Сообщайте о проблемах во дворе, на улице или в парке и следите за ходом обращения.
             </p>
-
             <button className="primary-button" onClick={() => setPage("esia")}>
-              <ShieldCheck size={19} />
-              Войти через Госуслуги
-              <ArrowRight size={18} />
+              Попробовать демоверсию <ArrowRight size={20} />
             </button>
-
-            <div className="demo-note">
-              <LockKeyhole size={14} />
-              Демонстрационная авторизация · Учебный проект
-            </div>
+            <p className="demo-note">Демонстрация регистрации через ЕСИА</p>
           </div>
-
-          <div className="hero-visual">
-            <div className="visual-glow" />
-            <div className="city-card">
-              <div className="city-card-top">
-                <div>
-                  <div className="mini-label">ИНФРАСТРУКТУРА</div>
-                  <div className="city-card-title">ИнфраКонтроль</div>
-                </div>
-                <div className="city-icon"><Building2 size={23} /></div>
-              </div>
-
-              <div className="city-illustration">
-                <div className="sun" />
-                <div className="building building-one" />
-                <div className="building building-two" />
-                <div className="building building-three" />
-                <div className="building building-four" />
-                <div className="road" />
-                <div className="road-line" />
-              </div>
-
-              <div className="city-card-bottom">
-                <span className="city-status-dot" />
-                <span>Городская инфраструктура</span>
-              </div>
-            </div>
-          </div>
+          <img className="city" src="/city.svg" alt="" />
         </main>
       )}
 
@@ -152,24 +124,35 @@ function App() {
               ← Назад
             </button>
 
-            <div className="esia-logo">госуслуги</div>
-            <div className="auth-divider" />
-
-            <h1>Демонстрационная ЕСИА</h1>
+            <h1>Регистрация через ЕСИА</h1>
             <p className="auth-description">
-              Введите тестовые данные для входа в ИнфраКонтроль.
-              Не используйте пароль от настоящих Госуслуг.
+              Это демонстрация. Используйте вымышленные данные. Подключения к ЕСИА нет.
             </p>
 
-            <label>Фамилия, имя, отчество</label>
+            <button
+              type="button"
+              className="demo-fill"
+              disabled={loading}
+              onClick={() => {
+                setFullName("Иванов Иван Иванович");
+                setEmail("ivan.demo@example.com");
+                setError("");
+              }}
+            >
+              Заполнить тестовыми данными
+            </button>
+
+            <label htmlFor="name">Фамилия, имя, отчество</label>
             <input
+              id="name"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="Иванов Иван Иванович"
             />
 
-            <label>Электронная почта</label>
+            <label htmlFor="email">Электронная почта</label>
             <input
+              id="email"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -180,17 +163,33 @@ function App() {
 
             <button
               className="primary-button auth-submit"
-              onClick={login}
+              onClick={() => login()}
               disabled={loading}
             >
               {loading ? "Выполняется вход..." : "Продолжить"}
               {!loading && <ArrowRight size={18} />}
             </button>
+            <button className="demo-fill admin-login" disabled={loading} onClick={() => login(true)}>
+              Войти как администратор · Демо
+            </button>
+            {Object.keys(departments).length === 0 ?
+              <button className="demo-fill admin-login" onClick={openDepartments}>Сотрудник ведомства · Демо</button> :
+              <>
+                <label htmlFor="employee-region">Регион работы</label>
+                <select id="employee-region" value={employeeRegion} onChange={e => setEmployeeRegion(e.target.value)}>
+                  <option value="">Выберите регион</option>
+                  {regions.map(region => <option key={region}>{region}</option>)}
+                </select>
+                <label htmlFor="department">Учебное ведомство</label>
+                <select id="department" value={department} onChange={e => setDepartment(e.target.value)}>
+                  {Object.entries(departments).filter(([key]) => key !== "other").map(([key,label]) =>
+                    <option key={key} value={key}>{label}</option>)}
+                </select>
+                <button className="primary-button auth-submit" disabled={loading || !employeeRegion} onClick={() => login(false,true)}>
+                  Войти как сотрудник
+                </button>
+              </>}
 
-            <div className="auth-footnote">
-              <LockKeyhole size={14} />
-              Учебная имитация авторизации
-            </div>
           </div>
         </main>
       )}
@@ -203,7 +202,7 @@ function App() {
               <h1>Здравствуйте, {user.full_name.split(" ")[1] || user.full_name}!</h1>
             </div>
             <span className="role-label">
-              {user.role === "admin" ? "Администратор" : "Гражданин"}
+              {user.role === "employee" ? "Сотрудник ведомства" : user.role === "admin" ? "Администратор" : "Гражданин"}
             </span>
           </div>
 
@@ -218,33 +217,54 @@ function App() {
           </div>
 
           <div className="dashboard-grid">
-            <div className="dashboard-card">
-              <h3>Мои обращения</h3>
-              <p>История и статусы обращений.</p>
-              <span className="coming-soon">Скоро</span>
-            </div>
+            {user.role === "citizen" && (
+              <div className="dashboard-card">
+                <h3>Мои обращения</h3>
+                <p>История и статусы обращений.</p>
+                <button className="primary-button" onClick={() => setPage("history")}> Открыть историю <ArrowRight size={18} /></button>
+              </div>
+            )}
+            {user.role === "citizen" && (
+              <div className="dashboard-card">
+                <h3>Новое обращение</h3>
+                <p>Сообщить о городской проблеме.</p>
+                <button className="primary-button" onClick={() => setPage("new")}>Создать обращение <ArrowRight size={18} /></button>
+              </div>
+            )}
 
-            <div className="dashboard-card">
-              <h3>Новое обращение</h3>
-              <p>Сообщить о городской проблеме.</p>
-              <span className="coming-soon">Скоро</span>
-            </div>
-
+            {user.role === "employee" && <div className="dashboard-card">
+              <h3>Обращения ведомства</h3>
+              <p>Проверяйте обращения и отвечайте гражданам.</p>
+              <button className="primary-button" onClick={() => setPage("department")}>Открыть обращения</button>
+            </div>}
             {user.role === "admin" && (
               <div className="dashboard-card">
                 <h3>Управление системой</h3>
                 <p>Работа с обращениями граждан.</p>
-                <span className="coming-soon">Скоро</span>
+                <button className="primary-button" onClick={() => setPage("review")}>Все обращения</button>
               </div>
             )}
           </div>
         </main>
       )}
 
+      {user?.role === "citizen" && (page === "new" || page === "history") && (
+        <Appeals key={page} history={page === "history"} back={() => setPage("dashboard")}
+          showHistory={() => setPage("history")} />
+      )}
+
+      {page === "review" && user?.role === "admin" && (
+        <Review back={() => setPage("dashboard")} />
+      )}
+
+      {page === "department" && user?.role === "employee" && (
+        <Department back={() => setPage("dashboard")} />
+      )}
+
       <footer className="footer">
         <div className="footer-inner">
           <span>© 2026 ИнфраКонтроль</span>
-          <span>Учебный проект</span>
+          <span>Демонстрационная версия</span>
         </div>
       </footer>
     </div>

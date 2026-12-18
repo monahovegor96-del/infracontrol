@@ -23,11 +23,13 @@ def esia_mock_login(
             db=db,
             esia_id=data.esia_id,
             full_name=data.full_name,
-            email=data.email
+            email=data.email, region=data.region
         )
 
         return result
 
+    except HTTPException:
+        raise
     except Exception as error:
         db.rollback()
         raise HTTPException(

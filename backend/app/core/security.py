@@ -5,7 +5,7 @@ from jose import jwt
 from app.core.config import settings
 
 
-def create_access_token(user_id: int, role: str):
+def create_access_token(user_id: int, role: str, region: str | None = None):
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.access_token_expire_minutes
     )
@@ -13,6 +13,7 @@ def create_access_token(user_id: int, role: str):
     payload = {
         "sub": str(user_id),
         "role": role,
+        "region": region,
         "exp": expire
     }
 

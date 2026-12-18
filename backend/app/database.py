@@ -9,10 +9,11 @@ class Base(DeclarativeBase):
 
 class Settings(BaseSettings):
     database_url: str
+    geoapify_api_key: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",
-        env_file_encoding="utf-8"
+        env_file_encoding="utf-8-sig"
     )
 
 

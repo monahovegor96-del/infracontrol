@@ -8,7 +8,8 @@ def login_with_esia(
     db: Session,
     esia_id: str,
     full_name: str,
-    email: str
+    email: str,
+    region: str | None = None
 ):
     user = db.query(User).filter(User.email == email).first()
 
@@ -24,7 +25,14 @@ def login_with_esia(
         db.commit()
         db.refresh(user)
 
+    if user.role == UserRole.employee:
+        from app.api.appeals import REGIONS
+        from fastapi import HTTPException
+        if region not in REGIONS:
+            raise HTTPException(422, "Выберите регион сотрудника")
+
     token = create_access_token(
+        region=region,
         user_id=user.id,
         role=user.role.value
     )
